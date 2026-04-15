@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RoadRescue – Driver SOS</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+
+  /* ── Auth overlay ── */
+  #auth-overlay {
+    position: fixed; inset: 0; background: #0f172a;
+    display: flex; align-items: center; justify-content: center; z-index: 9999;
+  }
+  .auth-card {
+    background: #1e293b; border-radius: 16px; padding: 2rem;
+    width: 100%; max-width: 400px; box-shadow: 0 25px 50px rgba(0,0,0,.5);
+  }
+  .auth-card h1 { font-size: 1.5rem; color: #f97316; margin-bottom: .25rem; }
+  .auth-card p  { font-size: .85rem; color: #94a3b8; margin-bottom: 1.5rem; }
+  .tab-btns { display: flex; gap: .5rem; margin-bottom: 1.25rem; }
+  .tab-btn  { flex: 1; padding: .5rem; border-radius: 8px; border: none; cursor: pointer;
+               background: #334155; color: #94a3b8; font-size: .85rem; transition: all .2s; }
+  .tab-btn.active { background: #f97316; color: #fff; }
+  label  { display: block; font-size: .8rem; color: #94a3b8; margin-bottom: .3rem; margin-top: .8rem; }
+  input, select {
+    width: 100%; padding: .6rem .8rem; border-radius: 8px;
+    border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: .9rem;
+  }
+  input:focus, select:focus { outline: 2px solid #f97316; border-color: transparent; }
+  .btn-primary {
+    width: 100%; padding: .75rem; margin-top: 1.25rem; border-radius: 10px;
+    border: none; background: #f97316; color: #fff; font-size: 1rem;
+    font-weight: 600; cursor: pointer; transition: background .2s;
+  }
+  .btn-primary:hover { background: #ea6500; }
+  .auth-error { color: #f87171; font-size: .82rem; margin-top: .5rem; }
+
+  /* ── Main layout ── */
+  #app { display: none; flex-direction: column; height: 100vh; }
+  header {
+    background: #1e293b; padding: .75rem 1rem;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid #334155;
+  }
+  header .brand { font-size: 1.1rem; font-weight: 700; color: #f97316; }
+  header .user-info { font-size: .8rem; color: #94a3b8; display: flex; align-items: center; gap: .75rem; }
+  .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; display: inline-block; }
+  .ws-dot.connected { background: #22c55e; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  .main-body { display: flex; flex: 1; overflow: hidden; }
+
+  /* ── Side panel ── */
+  #side-panel {
+    width: 340px; flex-shrink: 0; background: #1e293b;
+    border-right: 1px solid #334155; display: flex; flex-direction: column;
+    overflow-y: auto;
+  }
+  .panel-section { padding: 1rem; border-bottom: 1px solid #334155; }
+  .panel-section h3 { font-size: .9rem; color: #94a3b8; text-transform: uppercase;
+                      letter-spacing: .05em; margin-bottom: .75rem; }
+
+  .status-badge {
+    display: inline-flex; align-items: center; gap: .4rem;
+    padding: .3rem .75rem; border-radius: 20px; font-size: .8rem; font-weight: 600;
+  }
+  .status-PENDING  { background: #422006; color: #fb923c; }
+  .status-ACCEPTED { background: #052e16; color: #4ade80; }
+  .status-COMPLETED{ background: #0c1a2e; color: #60a5fa; }
+  .status-CANCELLED,.status-EXPIRED { background: #1e1e2e; color: #94a3b8; }
+
+  .form-group { margin-bottom: .75rem; }
+  .form-group label { font-size: .78rem; color: #94a3b8; margin-bottom: .25rem; display: block; }
+  .form-group select, .form-group input, .form-group textarea {
+    width: 100%; padding: .5rem .7rem; border-radius: 8px;
+    border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: .85rem;
+  }
+  .form-group textarea { resize: vertical; min-height: 60px; }
+  .checkbox-row { display: flex; align-items: center; gap: .5rem; }
+  .checkbox-row input[type=checkbox] { width: auto; }
+
+  #sos-btn {
+    width: 100%; padding: 1rem; border-radius: 12px; border: none;
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    color: #fff; font-size: 1.1rem; font-weight: 700; cursor: pointer;
+    transition: all .2s; box-shadow: 0 4px 15px rgba(239,68,68,.4);
+  }
+  #sos-btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(239,68,68,.5); }
+  #sos-btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+
+  #cancel-btn {
+    width: 100%; padding: .65rem; margin-top: .5rem; border-radius: 10px;
+    border: 1px solid #dc2626; background: transparent; color: #f87171;
+    font-size: .9rem; cursor: pointer; display: none;
+  }
+  #cancel-btn:hover { background: rgba(220,38,38,.1); }
+
+  /* Mechanic info card */
+  #mechanic-card {
+    background: #0f172a; border-radius: 10px; padding: .85rem;
+    border: 1px solid #334155; display: none;
+  }
+  #mechanic-card h4 { font-size: .9rem; color: #4ade80; margin-bottom: .4rem; }
+  #mechanic-card p  { font-size: .8rem; color: #94a3b8; line-height: 1.6; }
+
+  /* Activity log */
+  #activity-log { max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: .35rem; }
+  .log-entry {
+    font-size: .78rem; padding: .3rem .5rem; border-radius: 6px;
+    background: #0f172a; color: #94a3b8; border-left: 3px solid #334155;
+  }
+  .log-entry.info  { border-color: #3b82f6; color: #93c5fd; }
+  .log-entry.success { border-color: #22c55e; color: #86efac; }
+  .log-entry.warn  { border-color: #f59e0b; color: #fcd34d; }
+  .log-entry.error { border-color: #ef4444; color: #fca5a5; }
+
+  /* Map */
+  #map { flex: 1; }
+
+  /* Toast */
+  #toast {
+    position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: #1e293b; color: #e2e8f0; padding: .75rem 1.5rem; border-radius: 10px;
+    font-size: .9rem; box-shadow: 0 8px 25px rgba(0,0,0,.4);
+    transition: transform .3s ease; z-index: 9000; white-space: nowrap;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* ── Rating Modal ── */
+  #rating-modal {
+    display: none; position: fixed; inset: 0; z-index: 10000;
+    background: rgba(0,0,0,.7); align-items: center; justify-content: center;
+  }
+  #rating-modal.open { display: flex; }
+  .rating-card {
+    background: #1e293b; border-radius: 20px; padding: 2rem;
+    width: 100%; max-width: 380px; box-shadow: 0 25px 50px rgba(0,0,0,.6);
+    text-align: center; animation: popIn .3s cubic-bezier(.34,1.56,.64,1);
+  }
+  @keyframes popIn { from{transform:scale(.8);opacity:0} to{transform:scale(1);opacity:1} }
+  .rating-card h2 { font-size: 1.2rem; color: #f97316; margin-bottom: .3rem; }
+  .rating-card p  { font-size: .85rem; color: #94a3b8; margin-bottom: 1.25rem; }
+  .stars { display: flex; justify-content: center; gap: .5rem; margin-bottom: 1rem; }
+  .stars span {
+    font-size: 2.2rem; cursor: pointer;
+    filter: grayscale(1); transition: filter .15s, transform .15s;
+  }
+  .stars span.active, .stars span:hover { filter: grayscale(0); transform: scale(1.2); }
+  #rating-comment {
+    width: 100%; padding: .65rem .8rem; border-radius: 10px;
+    border: 1px solid #334155; background: #0f172a; color: #e2e8f0;
+    font-size: .88rem; resize: none; min-height: 70px; margin-bottom: 1rem;
+  }
+  .rating-actions { display: flex; gap: .75rem; }
+  .btn-submit-rating {
+    flex: 1; padding: .7rem; border-radius: 10px; border: none;
+    background: #f97316; color: #fff; font-weight: 700; cursor: pointer;
+    font-size: .95rem; transition: background .2s;
+  }
+  .btn-submit-rating:hover { background: #ea6500; }
+  .btn-skip-rating {
+    padding: .7rem 1rem; border-radius: 10px;
+    border: 1px solid #334155; background: transparent; color: #94a3b8;
+    cursor: pointer; font-size: .88rem; transition: all .2s;
+  }
+  .btn-skip-rating:hover { background: #334155; color: #e2e8f0; }
+
+  @media(max-width: 640px) {
+    .main-body { flex-direction: column; }
+    #side-panel { width: 100%; height: 55vh; }
+    #map { height: 45vh; }
+  }
+
+  /* ── Google OAuth ── */
+  .oauth-divider {
+    display: flex; align-items: center; gap: .75rem;
+    margin: 1rem 0; color: #475569; font-size: .78rem;
+  }
+  .oauth-divider::before, .oauth-divider::after {
+    content: ''; flex: 1; height: 1px; background: #334155;
+  }
+  .btn-google {
+    width: 100%; padding: .65rem; border-radius: 10px;
+    border: 1px solid #334155; background: #1e293b;
+    color: #e2e8f0; font-size: .9rem; font-weight: 600;
+    cursor: pointer; display: flex; align-items: center;
+    justify-content: center; gap: .6rem; transition: all .2s;
+  }
+  .btn-google:hover { background: #334155; border-color: #475569; }
+  .btn-google img { width: 18px; height: 18px; }
+</style>
+</head>
+<body>
+
+<!-- ═══ Auth overlay ════════════════════════════════════════════════════════ -->
+<div id="auth-overlay">
+  <div class="auth-card">
+    <h1>🚗 RoadRescue</h1>
+    <p>Driver emergency assistance</p>
+    <div class="tab-btns">
+      <button class="tab-btn active" onclick="showTab('login')">Login</button>
+      <button class="tab-btn" onclick="showTab('register')">Register</button>
+    </div>
+
+    <!-- Login -->
+    <div id="tab-login">
+      <label>Email</label>
+      <input type="email" id="login-email" placeholder="driver@example.com"/>
+      <label>Password</label>
+      <input type="password" id="login-password" placeholder="••••••••"/>
+      <button class="btn-primary" onclick="doLogin()">Login</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('forgot-pw')" style="color:#f97316; font-size:0.8rem; text-decoration:none;">Forgot Password?</a>
+      </div>
+      <div class="oauth-divider">or</div>
+      <a href="/api/auth/google/start/?next=driver" class="btn-google">
+        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google">
+        Continue with Google
+      </a>
+      <div class="auth-error" id="login-error"></div>
+    </div>
+
+    <!-- Register -->
+    <div id="tab-register" style="display:none">
+      <label>Full Name</label>
+      <input type="text" id="reg-name" placeholder="Name"/>
+      <label>Email</label>
+      <input type="email" id="reg-email" placeholder="deba@example.com"/>
+      <label>Phone</label>
+      <input type="text" id="reg-phone" placeholder="+91 82*** ***46" maxlength="10" pattern="\d{10}"/>
+      <label>Password</label>
+      <input type="password" id="reg-password" placeholder="min 8 chars"/>
+      <label>Vehicle Type</label>
+      <select id="reg-vehicle">
+        <option value="CAR">Car</option>
+        <option value="MOTORCYCLE">Motorcycle</option>
+        <option value="TRUCK">Truck</option>
+        <option value="BUS">Bus</option>
+        <option value="AUTO">Auto</option>
+        <option value="OTHER">Other</option>
+      </select>
+      <label>Vehicle Number</label>
+      <input type="text" id="reg-vehicle-num" placeholder="OD 01 AB 1234"/>
+      <button class="btn-primary" onclick="doRegister()">Create Driver Account</button>
+      <div class="auth-error" id="reg-error"></div>
+    </div>
+
+    <!-- Forgot Password -->
+    <div id="tab-forgot-pw" style="display:none">
+      <h2 style="font-size:1.1rem; color:#f97316; margin-bottom:1rem;">Reset Password</h2>
+      <label>Enter your registered Email</label>
+      <input type="email" id="forgot-email" placeholder="driver@example.com"/>
+      <button class="btn-primary" onclick="doForgotPassword()">Send Reset Code</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="forgot-error"></div>
+    </div>
+
+    <!-- Reset Password -->
+    <div id="tab-reset-pw" style="display:none">
+      <h2 style="font-size:1.1rem; color:#f97316; margin-bottom:1rem;">Enter Reset Code</h2>
+      <label>Email</label>
+      <input type="email" id="reset-email" disabled style="opacity:0.6"/>
+      <label>6-Digit OTP</label>
+      <input type="text" id="reset-otp" placeholder="123456"/>
+      <label>New Password</label>
+      <input type="password" id="reset-new-password" placeholder="min 8 chars"/>
+      <button class="btn-primary" onclick="doResetPassword()">Update Password</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="reset-error"></div>
+    </div>
+
+    <!-- Verify Email -->
+    <div id="tab-verify" style="display:none">
+      <h2 style="font-size:1.1rem; color:#f97316; margin-bottom:1rem;">Verify Your Email</h2>
+      <p style="font-size:0.85rem; color:#94a3b8; margin-bottom:1rem;">We sent a 6-digit code to your email.</p>
+      <label>Email</label>
+      <input type="email" id="verify-email" disabled style="opacity:0.6"/>
+      <label>6-Digit OTP</label>
+      <input type="text" id="verify-otp" placeholder="123456"/>
+      <button class="btn-primary" onclick="doVerifyEmail()">Verify Email</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+         <a href="javascript:void(0)" onclick="resendVerifyOTP()" style="color:#f97316; font-size:0.8rem; text-decoration:none;">Resend Code</a>
+         <span style="color:#475569; margin: 0 0.5rem;">|</span>
+         <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="verify-error"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ Profile Setup overlay ════════════════════════════════════════════════ -->
+<div id="setup-modal" style="display:none; position:fixed; top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,0.95);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(5px);">
+  <div class="auth-card" style="box-shadow: 0 0 40px rgba(59,130,246,0.3);">
+    <h1>🚗 Complete Profile</h1>
+    <p>Please complete your driver details to continue.</p>
+    <div style="margin-top:1.5rem">
+      <label>Phone Number*</label>
+      <input type="text" id="setup-phone" placeholder="+91 82*** ***46" maxlength="10" pattern="\d{10}"/>
+      <label>Vehicle Type*</label>
+      <select id="setup-vehicle">
+        <option value="CAR">Car</option>
+        <option value="MOTORCYCLE">Motorcycle</option>
+        <option value="TRUCK">Truck</option>
+        <option value="BUS">Bus</option>
+        <option value="AUTO">Auto</option>
+        <option value="OTHER">Other</option>
+      </select>
+      <label>Vehicle Number*</label>
+      <input type="text" id="setup-vehicle-num" placeholder="OD 01 AB 1234"/>
+      <button class="btn-primary" id="btn-setup" onclick="submitProfileSetup()" style="margin-top:1rem">Save Details</button>
+      <div class="auth-error" id="setup-error"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ Main App ════════════════════════════════════════════════════════════ -->
+<div id="app">
+  <header>
+    <span class="brand">🚗 RoadRescue</span>
+    <div class="user-info">
+      <span class="ws-dot" id="ws-dot"></span>
+      <span id="header-name">Driver</span>
+      <button onclick="doLogout()" style="background:none;border:1px solid #475569;color:#94a3b8;padding:.25rem .6rem;border-radius:6px;cursor:pointer;font-size:.75rem;">Logout</button>
+    </div>
+  </header>
+
+  <div class="main-body">
+    <!-- Side Panel -->
+    <div id="side-panel">
+
+      <!-- Location -->
+      <div class="panel-section">
+        <h3>📍 Your Location</h3>
+        <div class="form-group">
+          <label>Address (auto-detected)</label>
+          <input type="text" id="address-input" placeholder="Detecting location…"/>
+        </div>
+        <div style="display:flex;gap:.5rem">
+          <div class="form-group" style="flex:1">
+            <label>Lat</label>
+            <input type="text" id="lat-display" readonly style="background:#0a1628"/>
+          </div>
+          <div class="form-group" style="flex:1">
+            <label>Lng</label>
+            <input type="text" id="lng-display" readonly style="background:#0a1628"/>
+          </div>
+        </div>
+      </div>
+
+      <!-- SOS Form -->
+      <div class="panel-section">
+        <h3>🆘 Emergency Details</h3>
+        <div class="form-group">
+          <label>Breakdown Type</label>
+          <select id="breakdown-type">
+            <option value="TYRE_PUNCTURE">🔴 Tyre Puncture</option>
+            <option value="ENGINE_FAILURE">⚙️ Engine Failure</option>
+            <option value="BATTERY_DEAD">🔋 Battery Dead</option>
+            <option value="FUEL_EMPTY">⛽ Fuel Empty</option>
+            <option value="ACCIDENT">💥 Accident</option>
+            <option value="OVERHEATING">🌡️ Overheating</option>
+            <option value="BRAKE_FAILURE">🛑 Brake Failure</option>
+            <option value="OTHER">❓ Other</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Vehicle Type</label>
+          <select id="vehicle-type">
+            <option value="CAR">Car</option>
+            <option value="MOTORCYCLE">Motorcycle</option>
+            <option value="TRUCK">Truck</option>
+            <option value="BUS">Bus</option>
+            <option value="AUTO">Auto</option>
+            <option value="OTHER">Other</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Vehicle Number</label>
+          <input type="text" id="vehicle-number" placeholder="OD 01 AB 1234"/>
+        </div>
+        <div class="form-group">
+          <label>Description (optional)</label>
+          <textarea id="description" placeholder="Describe the issue…"></textarea>
+        </div>
+        <div class="form-group">
+          <div class="checkbox-row">
+            <input type="checkbox" id="is-highway"/>
+            <label style="margin:0">Highway breakdown?</label>
+          </div>
+        </div>
+        <div class="form-group" id="highway-name-row" style="display:none">
+          <label>Highway Name</label>
+          <input type="text" id="highway-name" placeholder="e.g. NH-48"/>
+        </div>
+
+        <button id="sos-btn" onclick="sendSOS()">🆘 SEND SOS</button>
+        <button id="cancel-btn" onclick="cancelSOS()">✕ Cancel SOS</button>
+      </div>
+
+      <!-- Status -->
+      <div class="panel-section" id="status-section" style="display:none">
+        <h3>📊 SOS Status</h3>
+        <span class="status-badge status-PENDING" id="sos-status-badge">PENDING</span>
+        <div id="mechanic-card" style="margin-top:.75rem">
+          <h4>✅ Mechanic Assigned</h4>
+          <p id="mechanic-info"></p>
+        </div>
+      </div>
+
+      <!-- Activity -->
+      <div class="panel-section">
+        <h3>📋 Activity</h3>
+        <div id="activity-log"></div>
+      </div>
+    </div>
+
+    <!-- Map -->
+    <div id="map"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ─── Helpers ──────────────────────────────────────────────────────────────
+function formatApiError(data) {
+  if (!data || typeof data !== 'object') return 'An error occurred.';
+  // Try common top-level keys first
+  if (data.detail) return data.detail;
+  if (data.non_field_errors) return data.non_field_errors.join(' ');
+  // Collect all field-level messages
+  const messages = [];
+  for (const [field, errors] of Object.entries(data)) {
+    const msgs = Array.isArray(errors) ? errors.join(' ') : String(errors);
+    messages.push(field === '__all__' ? msgs : `${field}: ${msgs}`);
+  }
+  return messages.length ? messages.join(' | ') : 'An error occurred.';
+}
+
+// ─── State ────────────────────────────────────────────────────────────────
+const API = '/api';
+let accessToken = localStorage.getItem('rr_access') || '';
+let refreshToken = localStorage.getItem('rr_refresh') || '';
+let currentUser = JSON.parse(localStorage.getItem('rr_user') || 'null');
+let currentSOS = null;
+let wsConn = null;
+let map, driverMarker, mechanicMarker;
+let userLat = null, userLng = null;
+
+// ─── Init ─────────────────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('is-highway').addEventListener('change', e => {
+    document.getElementById('highway-name-row').style.display = e.target.checked ? 'block' : 'none';
+  });
+  if (accessToken && currentUser) bootApp();
+  else initMap(); // init map even on auth screen
+});
+
+function bootApp() {
+  if (currentUser.role !== 'DRIVER') {
+    const err = document.getElementById('login-error');
+    if (err) {
+      err.innerHTML = `Logged in as <b>${currentUser.full_name}</b> (Mechanic). <br> 
+                       <a href="javascript:void(0)" onclick="doLogout()" style="color:#f97316;text-decoration:underline">Logout</a> to use Driver account.`;
+    }
+    return;
+  }
+  
+  if (!currentUser.phone || !currentUser.vehicle_number || !currentUser.vehicle_type) {
+    document.getElementById('auth-overlay').style.display = 'none';
+    document.getElementById('setup-modal').style.display = 'flex';
+    if(currentUser.phone) document.getElementById('setup-phone').value = currentUser.phone;
+    if(currentUser.vehicle_type) document.getElementById('setup-vehicle').value = currentUser.vehicle_type;
+    if(currentUser.vehicle_number) document.getElementById('setup-vehicle-num').value = currentUser.vehicle_number;
+    return;
+  }
+
+  document.getElementById('auth-overlay').style.display = 'none';
+  document.getElementById('setup-modal').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  document.getElementById('header-name').textContent = currentUser.full_name || 'Driver';
+  
+  initMap();
+  detectLocation();
+  connectWebSocket();
+  checkActiveSOS();
+}
+
+// ─── Auth tabs ────────────────────────────────────────────────────────────
+function showTab(tab) {
+  document.getElementById('tab-login').style.display = tab === 'login' ? 'block' : 'none';
+  document.getElementById('tab-register').style.display = tab === 'register' ? 'block' : 'none';
+  if(document.getElementById('tab-forgot-pw')) document.getElementById('tab-forgot-pw').style.display = tab === 'forgot-pw' ? 'block' : 'none';
+  if(document.getElementById('tab-reset-pw')) document.getElementById('tab-reset-pw').style.display = tab === 'reset-pw' ? 'block' : 'none';
+  if(document.getElementById('tab-verify')) document.getElementById('tab-verify').style.display = tab === 'verify' ? 'block' : 'none';
+  document.querySelectorAll('.tab-btn').forEach((b, i) =>
+    b.classList.toggle('active', (i === 0 && tab === 'login') || (i === 1 && tab === 'register')));
+}
+
+async function doLogin() {
+  const email = document.getElementById('login-email').value;
+  const password = document.getElementById('login-password').value;
+  const err = document.getElementById('login-error');
+  err.textContent = '';
+  try {
+    const r = await fetch(`${API}/auth/login/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, password})
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (!data.user.email_verified) { 
+      document.getElementById('verify-email').value = data.user.email; 
+      showTab('verify'); 
+      return; 
+    }
+    if (data.user.role !== 'DRIVER') { 
+      err.textContent = 'Use the Mechanic Dashboard for mechanic accounts.';
+      setTimeout(() => window.location.href = '/mechanic-dashboard/', 1500);
+      return; 
+    }
+    storeAuth(data);
+    bootApp();
+  } catch(e) { err.textContent = 'Network error.'; }
+}
+
+async function doRegister() {
+  const err = document.getElementById('reg-error');
+  err.textContent = '';
+  const payload = {
+    email: document.getElementById('reg-email').value,
+    full_name: document.getElementById('reg-name').value,
+    phone: document.getElementById('reg-phone').value,
+    password: document.getElementById('reg-password').value,
+    role: 'DRIVER',
+    vehicle_type: document.getElementById('reg-vehicle').value,
+    vehicle_number: document.getElementById('reg-vehicle-num').value,
+  };
+  try {
+    const r = await fetch(`${API}/auth/register/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (!data.user.email_verified) { 
+      document.getElementById('verify-email').value = data.user.email; 
+      showTab('verify'); 
+      return; 
+    }
+    storeAuth(data);
+    bootApp();
+  } catch(e) { err.textContent = 'Network error.'; }
+}
+
+async function doForgotPassword() {
+  const email = document.getElementById('forgot-email').value;
+  const err = document.getElementById('forgot-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!email) { err.textContent = 'Please enter your email.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/forgot-password/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = formatApiError(data); 
+      btn.disabled = false;
+      return; 
+    }
+    document.getElementById('reset-email').value = email;
+    showTab('reset-pw');
+    showToast('Reset code sent to your email.');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+async function doResetPassword() {
+  const email = document.getElementById('reset-email').value;
+  const otp = document.getElementById('reset-otp').value;
+  const new_password = document.getElementById('reset-new-password').value;
+  const err = document.getElementById('reset-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!otp || !new_password) { err.textContent = 'Please fill all fields.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/reset-password/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, otp, new_password})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = formatApiError(data); 
+      btn.disabled = false;
+      return; 
+    }
+    showToast('Password reset! Please login.');
+    showTab('login');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+async function doVerifyEmail() {
+  const email = document.getElementById('verify-email').value;
+  const otp = document.getElementById('verify-otp').value;
+  const err = document.getElementById('verify-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!otp) { err.textContent = 'Please enter the OTP.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/verify-email/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, otp})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = data.detail || 'Invalid OTP'; 
+      btn.disabled = false;
+      return; 
+    }
+    showToast('Email verified! Please login.');
+    showTab('login');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+let resendTimer = null;
+async function resendVerifyOTP() {
+  if (resendTimer) return;
+  
+  const email = document.getElementById('verify-email').value;
+  const err = document.getElementById('verify-error');
+  const link = event.target;
+  const originalText = link.textContent;
+  err.textContent = '';
+  
+  try {
+    const r = await fetch(`${API}/auth/request-email-otp/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = data.detail || 'Error resending'; 
+      return; 
+    }
+    showToast('A new code has been sent to your email.');
+    
+    // Start 60s cooldown
+    let timeLeft = 60;
+    link.style.pointerEvents = 'none';
+    link.style.opacity = '0.5';
+    
+    resendTimer = setInterval(() => {
+      timeLeft--;
+      link.textContent = `Resend in ${timeLeft}s`;
+      if (timeLeft <= 0) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+        link.textContent = originalText;
+        link.style.pointerEvents = 'auto';
+        link.style.opacity = '1';
+      }
+    }, 1000);
+    
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+  }
+}
+
+async function submitProfileSetup() {
+  const phone = document.getElementById('setup-phone').value.trim();
+  const vehicle_type = document.getElementById('setup-vehicle').value;
+  const vehicle_number = document.getElementById('setup-vehicle-num').value.trim();
+  const err = document.getElementById('setup-error');
+  const btn = document.getElementById('btn-setup');
+  
+  if (!phone || !vehicle_number) { err.textContent = 'Please fill all required fields.'; return; }
+  
+  err.textContent = '';
+  btn.textContent = 'Saving...';
+  try {
+    const r = await authFetch(`${API}/auth/profile/`, {
+      method: 'PATCH', 
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ phone, vehicle_type, vehicle_number })
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); btn.textContent = 'Save Details'; return; }
+    
+    // Update local user object
+    currentUser = { ...currentUser, phone, vehicle_type, vehicle_number };
+    localStorage.setItem('rr_user', JSON.stringify(currentUser));
+    
+    // Proceed
+    document.getElementById('setup-modal').style.display = 'none';
+    bootApp();
+  } catch(e) { err.textContent = 'Network error.'; btn.textContent = 'Save Details'; }
+}
+
+async function doLogout() {
+  try { await authFetch(`${API}/auth/logout/`, {method:'POST', body: JSON.stringify({refresh: refreshToken})}); } catch(_) {}
+  localStorage.clear();
+  location.reload();
+}
+
+// ─── Google OAuth ─────────────────────────────────────────────────────────
+const GOOGLE_CLIENT_ID = '577488452074-5v38j4n29u93vfk2im5kuqhhoq4h5mf9.apps.googleusercontent.com';
+
+function initGoogleSignIn() {
+  // Wait for GSI script to load, then render the button
+  const tryRender = () => {
+    if (typeof google === 'undefined') { setTimeout(tryRender, 300); return; }
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleGoogleCredential,
+    });
+    google.accounts.id.renderButton(
+      document.getElementById('google-btn-driver'),
+      { theme: 'filled_black', size: 'large', width: 340, text: 'continue_with' }
+    );
+  };
+  tryRender();
+}
+
+async function handleGoogleCredential(response) {
+  const err = document.getElementById('login-error');
+  err.textContent = '';
+  try {
+    const r = await fetch(`${API}/auth/google/`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ credential: response.credential })
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (data.user.role === 'MECHANIC') {
+      err.textContent = 'This Google account is a Mechanic. Redirecting…';
+      storeAuth(data);
+      setTimeout(() => window.location.href = '/mechanic-dashboard/', 1500);
+      return;
+    }
+    storeAuth(data);
+    bootApp();
+  } catch(e) { err.textContent = 'Network error during Google sign-in.'; }
+}
+
+function storeAuth(data) {
+  accessToken = data.access;
+  refreshToken = data.refresh;
+  currentUser = data.user;
+  localStorage.setItem('rr_access', accessToken);
+  localStorage.setItem('rr_refresh', refreshToken);
+  localStorage.setItem('rr_user', JSON.stringify(currentUser));
+}
+
+// ─── Authenticated fetch ──────────────────────────────────────────────────
+async function authFetch(url, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' };
+  let r = await fetch(url, opts);
+  if (r.status === 401) {
+    const ref = await fetch(`${API}/auth/token/refresh/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({refresh: refreshToken})
+    });
+    if (ref.ok) {
+      const d = await ref.json();
+      accessToken = d.access;
+      localStorage.setItem('rr_access', accessToken);
+      opts.headers['Authorization'] = `Bearer ${accessToken}`;
+      r = await fetch(url, opts);
+    } else { doLogout(); }
+  }
+  return r;
+}
+
+// ─── Map ──────────────────────────────────────────────────────────────────
+function initMap() {
+  if (map) return;
+  map = L.map('map').setView([20.5937, 78.9629], 5);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>', maxZoom: 19
+  }).addTo(map);
+}
+
+function detectLocation() {
+  if (!navigator.geolocation) { addLog('Geolocation not supported.', 'warn'); return; }
+  navigator.geolocation.getCurrentPosition(pos => {
+    userLat = pos.coords.latitude;
+    userLng = pos.coords.longitude;
+    document.getElementById('lat-display').value = userLat.toFixed(6);
+    document.getElementById('lng-display').value = userLng.toFixed(6);
+    if (map) map.setView([userLat, userLng], 15);
+    if (driverMarker) driverMarker.setLatLng([userLat, userLng]);
+    else driverMarker = L.marker([userLat, userLng], {
+      icon: L.divIcon({className:'', html:'<div style="font-size:24px">📍</div>'})
+    }).addTo(map).bindPopup('You are here');
+    reverseGeocode(userLat, userLng);
+    addLog('Location detected.', 'success');
+  }, () => addLog('Could not detect location. Please enable GPS.', 'warn'));
+}
+
+async function reverseGeocode(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+    const d = await r.json();
+    document.getElementById('address-input').value = d.display_name || '';
+  } catch(_) {}
+}
+
+// ─── SOS ──────────────────────────────────────────────────────────────────
+async function sendSOS() {
+  if (!userLat || !userLng) { showToast('⚠️ Location not detected yet. Please wait.'); return; }
+  const btn = document.getElementById('sos-btn');
+  btn.disabled = true; btn.textContent = '⏳ Sending…';
+  const payload = {
+    breakdown_type: document.getElementById('breakdown-type').value,
+    vehicle_type: document.getElementById('vehicle-type').value,
+    vehicle_number: document.getElementById('vehicle-number').value,
+    description: document.getElementById('description').value,
+    latitude: userLat, longitude: userLng,
+    address_text: document.getElementById('address-input').value,
+    is_highway: document.getElementById('is-highway').checked,
+    highway_name: document.getElementById('highway-name').value,
+  };
+  try {
+    const r = await authFetch(`${API}/sos/`, {method:'POST', body: JSON.stringify(payload)});
+    const data = await r.json();
+    if (!r.ok) { showToast('❌ SOS failed: ' + formatApiError(data)); btn.disabled=false; btn.textContent='🆘 SEND SOS'; return; }
+    currentSOS = data;
+    localStorage.setItem('rr_sos', JSON.stringify(data));
+    updateSOSUI(data);
+    addLog(`SOS #${data.id} sent. Finding mechanics…`, 'success');
+    showToast('🆘 SOS sent! Finding nearby mechanics…');
+  } catch(e) { showToast('Network error.'); btn.disabled=false; btn.textContent='🆘 SEND SOS'; }
+}
+
+async function cancelSOS() {
+  if (!currentSOS) return;
+  const r = await authFetch(`${API}/sos/${currentSOS.id}/cancel/`, {method:'POST'});
+  if (r.ok) {
+    currentSOS = null;
+    localStorage.removeItem('rr_sos');
+    resetSOSUI();
+    addLog('SOS cancelled.', 'warn');
+    showToast('SOS cancelled.');
+  }
+}
+
+async function checkActiveSOS() {
+  const stored = localStorage.getItem('rr_sos');
+  if (!stored) return;
+  const sos = JSON.parse(stored);
+  if (['PENDING','ACCEPTED'].includes(sos.status)) {
+    const r = await authFetch(`${API}/sos/${sos.id}/`);
+    if (r.ok) {
+      currentSOS = await r.json();
+      updateSOSUI(currentSOS);
+    }
+  } else localStorage.removeItem('rr_sos');
+}
+
+function updateSOSUI(sos) {
+  document.getElementById('sos-btn').disabled = true;
+  document.getElementById('sos-btn').textContent = '🆘 SOS Active';
+  document.getElementById('cancel-btn').style.display = 'block';
+  document.getElementById('status-section').style.display = 'block';
+  const badge = document.getElementById('sos-status-badge');
+  badge.textContent = sos.status;
+  badge.className = `status-badge status-${sos.status}`;
+  if (sos.mechanic) {
+    const card = document.getElementById('mechanic-card');
+    card.style.display = 'block';
+    document.getElementById('mechanic-info').textContent =
+      `${sos.mechanic.full_name} · ${sos.mechanic.phone}`;
+  }
+}
+
+function resetSOSUI() {
+  const btn = document.getElementById('sos-btn');
+  btn.disabled = false; btn.textContent = '🆘 SEND SOS';
+  document.getElementById('cancel-btn').style.display = 'none';
+  document.getElementById('status-section').style.display = 'none';
+  document.getElementById('mechanic-card').style.display = 'none';
+  if (mechanicMarker) { map.removeLayer(mechanicMarker); mechanicMarker = null; }
+}
+
+// ─── WebSocket ────────────────────────────────────────────────────────────
+function connectWebSocket() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  wsConn = new WebSocket(`${proto}://${location.host}/ws/sos/?token=${accessToken}`);
+
+  wsConn.onopen = () => { document.getElementById('ws-dot').classList.add('connected'); addLog('Real-time connected.', 'info'); };
+  wsConn.onclose = () => { document.getElementById('ws-dot').classList.remove('connected'); setTimeout(connectWebSocket, 4000); };
+  wsConn.onerror = () => addLog('WebSocket error.', 'error');
+
+  wsConn.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    switch(msg.type) {
+      case 'SOS_STATUS':   handleSOSStatus(msg.data); break;
+      case 'MECHANIC_LOCATION': handleMechanicLocation(msg); break;
+    }
+  };
+}
+
+function handleSOSStatus(data) {
+  addLog(`Status update: ${data.status}`, data.status === 'ACCEPTED' ? 'success' : 'info');
+  if (currentSOS) { currentSOS.status = data.status; localStorage.setItem('rr_sos', JSON.stringify(currentSOS)); }
+  const badge = document.getElementById('sos-status-badge');
+  if (badge) { badge.textContent = data.status; badge.className = `status-badge status-${data.status}`; }
+  if (data.status === 'ACCEPTED') {
+    showToast(`✅ Mechanic ${data.mechanic_name} is on the way!`);
+    document.getElementById('mechanic-card').style.display = 'block';
+    document.getElementById('mechanic-info').textContent = `${data.mechanic_name} · ${data.mechanic_phone}`;
+  } else if (data.status === 'COMPLETED') {
+    showToast('🎉 Repair completed! Please rate your mechanic.');
+    document.getElementById('cancel-btn').style.display = 'none';
+    // Show rating modal after short delay
+    setTimeout(() => openRatingModal(currentSOS), 1200);
+  } else if (data.status === 'CANCELLED') {
+    showToast('SOS was cancelled.');
+    resetSOSUI();
+  }
+}
+
+function handleMechanicLocation(msg) {
+  const lat = parseFloat(msg.latitude), lng = parseFloat(msg.longitude);
+  if (mechanicMarker) mechanicMarker.setLatLng([lat, lng]);
+  else mechanicMarker = L.marker([lat, lng], {
+    icon: L.divIcon({className:'', html:'<div style="font-size:24px">🔧</div>'})
+  }).addTo(map).bindPopup('Mechanic en route');
+  // Draw line driver ↔ mechanic
+  if (userLat && userLng && map) map.flyToBounds([[userLat, userLng], [lat, lng]], {padding:[40,40], maxZoom:15});
+}
+
+// ─── Rating System ────────────────────────────────────────────────────────
+let ratingSOSId = null;
+let ratingMechanicProfileId = null;
+let selectedRating = 0;
+
+function openRatingModal(sos) {
+  if (!sos || !sos.id) return;
+  ratingSOSId = sos.id;
+  ratingMechanicProfileId = sos.mechanic_profile || null;
+  selectedRating = 0;
+  document.querySelectorAll('.stars span').forEach(s => s.classList.remove('active'));
+  document.getElementById('rating-comment').value = '';
+  document.getElementById('rating-mechanic-name').textContent =
+    (sos.mechanic && sos.mechanic.full_name) ? sos.mechanic.full_name : 'your mechanic';
+  document.getElementById('rating-modal').classList.add('open');
+}
+
+function closeRatingModal() {
+  document.getElementById('rating-modal').classList.remove('open');
+  currentSOS = null;
+  localStorage.removeItem('rr_sos');
+  resetSOSUI();
+}
+
+function selectStar(n) {
+  selectedRating = n;
+  document.querySelectorAll('.stars span').forEach((s, i) => {
+    s.classList.toggle('active', i < n);
+  });
+}
+
+async function submitRating() {
+  if (!selectedRating) { showToast('⚠️ Please select a star rating.'); return; }
+  if (!ratingSOSId || !ratingMechanicProfileId) {
+    showToast('⚠️ Could not find mechanic info.'); closeRatingModal(); return;
+  }
+  const comment = document.getElementById('rating-comment').value.trim();
+  try {
+    const r = await authFetch(`${API}/reviews/`, {
+      method: 'POST',
+      body: JSON.stringify({
+        sos_request: ratingSOSId,
+        mechanic_profile: ratingMechanicProfileId,
+        rating: selectedRating,
+        comment
+      })
+    });
+    if (r.ok) {
+      showToast(`⭐ Thank you! You rated ${selectedRating}/5.`);
+      addLog(`Submitted ${selectedRating}★ rating for mechanic.`, 'success');
+    } else {
+      const d = await r.json();
+      showToast('Rating error: ' + formatApiError(d));
+    }
+  } catch(e) { showToast('Network error submitting rating.'); }
+  closeRatingModal();
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────
+function addLog(msg, type='info') {
+  const log = document.getElementById('activity-log');
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${type}`;
+  entry.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  log.prepend(entry);
+  while (log.children.length > 30) log.removeChild(log.lastChild);
+}
+
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+</script>
+
+<!-- ═══ Rating Modal ═══════════════════════════════════════════════════════ -->
+<div id="rating-modal">
+  <div class="rating-card">
+    <h2>⭐ Rate Your Mechanic</h2>
+    <p>How was your experience with <strong id="rating-mechanic-name">your mechanic</strong>?</p>
+    <div class="stars">
+      <span onclick="selectStar(1)">⭐</span>
+      <span onclick="selectStar(2)">⭐</span>
+      <span onclick="selectStar(3)">⭐</span>
+      <span onclick="selectStar(4)">⭐</span>
+      <span onclick="selectStar(5)">⭐</span>
+    </div>
+    <textarea id="rating-comment" placeholder="Leave a comment (optional)…"></textarea>
+    <div class="rating-actions">
+      <button class="btn-skip-rating" onclick="closeRatingModal()">Skip</button>
+      <button class="btn-submit-rating" onclick="submitRating()">Submit Rating</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

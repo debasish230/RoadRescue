@@ -1,0 +1,1281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RoadRescue – Mechanic Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.css" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+
+  /* ── Auth overlay ── */
+  #auth-overlay {
+    position: fixed; inset: 0; background: #0f172a;
+    display: flex; align-items: center; justify-content: center; z-index: 9999;
+  }
+  .auth-card {
+    background: #1e293b; border-radius: 16px; padding: 2rem;
+    width: 100%; max-width: 400px; box-shadow: 0 25px 50px rgba(0,0,0,.5);
+  }
+  .auth-card h1 { font-size: 1.5rem; color: #3b82f6; margin-bottom: .25rem; }
+  .auth-card p  { font-size: .85rem; color: #94a3b8; margin-bottom: 1.5rem; }
+  .tab-btns { display: flex; gap: .5rem; margin-bottom: 1.25rem; }
+  .tab-btn  { flex: 1; padding: .5rem; border-radius: 8px; border: none; cursor: pointer;
+               background: #334155; color: #94a3b8; font-size: .85rem; transition: all .2s; }
+  .tab-btn.active { background: #3b82f6; color: #fff; }
+  label  { display: block; font-size: .8rem; color: #94a3b8; margin-bottom: .3rem; margin-top: .8rem; }
+  input, select, textarea {
+    width: 100%; padding: .6rem .8rem; border-radius: 8px;
+    border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: .9rem;
+  }
+  input:focus, select:focus { outline: 2px solid #3b82f6; border-color: transparent; }
+  .btn-primary {
+    width: 100%; padding: .75rem; margin-top: 1.25rem; border-radius: 10px;
+    border: none; background: #3b82f6; color: #fff; font-size: 1rem;
+    font-weight: 600; cursor: pointer; transition: background .2s;
+  }
+  .btn-primary:hover { background: #2563eb; }
+  .auth-error { color: #f87171; font-size: .82rem; margin-top: .5rem; }
+
+  /* ── Layout ── */
+  #app { display: none; flex-direction: column; height: 100vh; }
+  header {
+    background: #1e293b; padding: .75rem 1rem;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid #334155; flex-shrink: 0;
+  }
+  header .brand { font-size: 1.1rem; font-weight: 700; color: #3b82f6; }
+  .header-right { display: flex; align-items: center; gap: .75rem; font-size: .82rem; }
+  .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; display: inline-block; }
+  .ws-dot.connected { background: #22c55e; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  .avail-toggle {
+    display: flex; align-items: center; gap: .5rem;
+    background: #334155; padding: .3rem .75rem; border-radius: 20px; cursor: pointer;
+    border: none; color: #e2e8f0; font-size: .8rem; font-weight: 600;
+  }
+  .avail-toggle.online { background: #052e16; color: #4ade80; }
+  .avail-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+  .avail-toggle.online .avail-dot { background: #22c55e; }
+
+  .main-body { display: flex; flex: 1; overflow: hidden; }
+
+  /* Side panel */
+  #side-panel {
+    width: 360px; flex-shrink: 0; background: #1e293b;
+    border-right: 1px solid #334155; display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .panel-section { padding: 1rem; border-bottom: 1px solid #334155; }
+  .panel-section h3 { font-size: .9rem; color: #94a3b8; text-transform: uppercase;
+                      letter-spacing: .05em; margin-bottom: .75rem; }
+
+  /* SOS alert cards */
+  #sos-alerts { display: flex; flex-direction: column; gap: .6rem; }
+  .sos-card {
+    background: #0f172a; border-radius: 10px; padding: .85rem;
+    border: 1px solid #334155; transition: border-color .2s;
+  }
+  .sos-card:hover { border-color: #f97316; }
+  .sos-card .card-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: .5rem; }
+  .sos-card .breakdown { font-size: .95rem; font-weight: 700; color: #f97316; }
+  .sos-card .distance  { font-size: .78rem; color: #60a5fa; }
+  .sos-card .meta      { font-size: .78rem; color: #94a3b8; line-height: 1.6; margin-bottom: .6rem; }
+  .sos-card .meta span { color: #e2e8f0; }
+  .card-actions { display: flex; gap: .5rem; }
+  .btn-accept, .btn-reject {
+    flex: 1; padding: .45rem; border-radius: 8px; border: none;
+    cursor: pointer; font-size: .82rem; font-weight: 600; transition: all .2s;
+  }
+  .btn-accept { background: #052e16; color: #4ade80; border: 1px solid #166534; }
+  .btn-accept:hover { background: #166534; }
+  .btn-reject { background: #2d1515; color: #fca5a5; border: 1px solid #7f1d1d; }
+  .btn-reject:hover { background: #7f1d1d; }
+  .no-alerts { color: #475569; font-size: .85rem; text-align: center; padding: 1rem 0; }
+
+  /* Current job */
+  #current-job-section { display: none; }
+  .job-card { background: #0f172a; border-radius: 10px; padding: .85rem; border: 1px solid #22c55e; }
+  .job-card h4 { color: #4ade80; font-size: .9rem; margin-bottom: .4rem; }
+  .job-card p  { font-size: .8rem; color: #94a3b8; line-height: 1.7; }
+  .btn-complete {
+    width: 100%; margin-top: .75rem; padding: .6rem; border-radius: 8px;
+    background: #052e16; color: #4ade80; border: 1px solid #166534;
+    font-size: .9rem; font-weight: 600; cursor: pointer;
+  }
+  .btn-complete:hover { background: #166534; }
+
+  /* Profile setup */
+  .form-row { display: flex; gap: .5rem; }
+  .form-row > * { flex: 1; }
+  .form-group { margin-bottom: .6rem; }
+  .form-group label { font-size: .77rem; color: #94a3b8; margin-bottom: .2rem; display: block; }
+  .form-group input, .form-group select, .form-group textarea {
+    padding: .45rem .65rem; font-size: .82rem;
+  }
+  .checkbox-row { display: flex; align-items: center; gap: .4rem; }
+  .checkbox-row input { width: auto; }
+  .checkbox-row label { margin: 0; font-size: .8rem; color: #94a3b8; }
+  .caps-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .25rem; }
+  .cap-badge {
+    padding: .2rem .55rem; border-radius: 20px; font-size: .72rem;
+    background: #1e293b; border: 1px solid #334155; color: #94a3b8; cursor: pointer;
+  }
+  .cap-badge.active { background: #1e3a5f; border-color: #3b82f6; color: #60a5fa; }
+
+  .btn-save-profile {
+    width: 100%; padding: .6rem; border-radius: 8px; border: none;
+    background: #1d4ed8; color: #fff; font-size: .88rem; font-weight: 600;
+    cursor: pointer; margin-top: .5rem;
+  }
+  .btn-save-profile:hover { background: #1e40af; }
+
+  /* Activity log */
+  #activity-log { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: .3rem; }
+  .log-entry { font-size: .75rem; padding: .25rem .45rem; border-radius: 5px;
+               background: #0f172a; color: #94a3b8; border-left: 3px solid #334155; }
+  .log-entry.info    { border-color: #3b82f6; color: #93c5fd; }
+  .log-entry.success { border-color: #22c55e; color: #86efac; }
+  .log-entry.warn    { border-color: #f59e0b; color: #fcd34d; }
+  .log-entry.error   { border-color: #ef4444; color: #fca5a5; }
+
+  #map { flex: 1; position: relative; }
+  .leaflet-routing-container {
+    background: #1e293b !important;
+    color: #e2e8f0 !important;
+    border: 1px solid #334155 !important;
+    border-radius: 8px !important;
+    font-size: 0.8rem !important;
+    opacity: 0.9 !important;
+  }
+  .leaflet-routing-alt { background: #0f172a !important; }
+  .leaflet-routing-alt:hover { background: #1e293b !important; }
+
+  #toast {
+    position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: #1e293b; color: #e2e8f0; padding: .75rem 1.5rem; border-radius: 10px;
+    font-size: .9rem; box-shadow: 0 8px 25px rgba(0,0,0,.4);
+    transition: transform .3s ease; z-index: 9000; white-space: nowrap;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+
+  @media(max-width: 640px) {
+    .main-body { flex-direction: column; }
+    #side-panel { width: 100%; height: 60vh; }
+    #map { height: 40vh; }
+  }
+
+  /* ── Google OAuth ── */
+  .oauth-divider {
+    display: flex; align-items: center; gap: .75rem;
+    margin: 1rem 0; color: #475569; font-size: .78rem;
+  }
+  .oauth-divider::before, .oauth-divider::after {
+    content: ''; flex: 1; height: 1px; background: #334155;
+  }
+  .btn-google {
+    width: 100%; padding: .65rem; border-radius: 10px;
+    border: 1px solid #334155; background: #1e293b;
+    color: #e2e8f0; font-size: .9rem; font-weight: 600;
+    cursor: pointer; display: flex; align-items: center;
+    justify-content: center; gap: .6rem; transition: all .2s;
+  }
+  .btn-google:hover { background: #334155; border-color: #475569; }
+  .btn-google img { width: 18px; height: 18px; }
+</style>
+</head>
+<body>
+
+<!-- ═══ Auth overlay ════════════════════════════════════════════════════════ -->
+<div id="auth-overlay">
+  <div class="auth-card">
+    <h1>🔧 RoadRescue</h1>
+    <p>Mechanic Dashboard</p>
+    <div class="tab-btns">
+      <button class="tab-btn active" onclick="showTab('login')">Login</button>
+      <button class="tab-btn" onclick="showTab('register')">Register</button>
+    </div>
+
+    <div id="tab-login">
+      <label>Email</label>
+      <input type="email" id="login-email" placeholder="mechanic@example.com"/>
+      <label>Password</label>
+      <input type="password" id="login-password" placeholder="••••••••"/>
+      <button class="btn-primary" onclick="doLogin()">Login</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('forgot-pw')" style="color:#3b82f6; font-size:0.8rem; text-decoration:none;">Forgot Password?</a>
+      </div>
+      <div class="oauth-divider">or</div>
+      <a href="/api/auth/google/start/?next=mechanic" class="btn-google">
+        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google">
+        Continue with Google
+      </a>
+      <div class="auth-error" id="login-error"></div>
+    </div>
+
+    <div id="tab-register" style="display:none">
+      <label>Full Name</label>
+      <input type="text" id="reg-name" placeholder="Name"/>
+      <label>Email</label>
+      <input type="email" id="reg-email" placeholder="behera@workshop.com"/>
+      <label>Phone</label>
+      <input type="text" id="reg-phone" placeholder="+91 82*** ***46" maxlength="10" pattern="\d{10}"/>
+      <label>Password</label>
+      <input type="password" id="reg-password" placeholder="min 8 chars"/>
+      <button class="btn-primary" onclick="doRegister()">Create Mechanic Account</button>
+      <div class="auth-error" id="reg-error"></div>
+    </div>
+
+    <!-- Forgot Password -->
+    <div id="tab-forgot-pw" style="display:none">
+      <h2 style="font-size:1.1rem; color:#3b82f6; margin-bottom:1rem;">Reset Password</h2>
+      <label>Enter your registered Email</label>
+      <input type="email" id="forgot-email" placeholder="mechanic@example.com"/>
+      <button class="btn-primary" onclick="doForgotPassword()">Send Reset Code</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="forgot-error"></div>
+    </div>
+
+    <!-- Reset Password -->
+    <div id="tab-reset-pw" style="display:none">
+      <h2 style="font-size:1.1rem; color:#3b82f6; margin-bottom:1rem;">Enter Reset Code</h2>
+      <label>Email</label>
+      <input type="email" id="reset-email" disabled style="opacity:0.6"/>
+      <label>6-Digit OTP</label>
+      <input type="text" id="reset-otp" placeholder="123456"/>
+      <label>New Password</label>
+      <input type="password" id="reset-new-password" placeholder="min 8 chars"/>
+      <button class="btn-primary" onclick="doResetPassword()">Update Password</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+        <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="reset-error"></div>
+    </div>
+
+    <!-- Verify Email -->
+    <div id="tab-verify" style="display:none">
+      <h2 style="font-size:1.1rem; color:#3b82f6; margin-bottom:1rem;">Verify Your Email</h2>
+      <p style="font-size:0.85rem; color:#94a3b8; margin-bottom:1rem;">We sent a 6-digit code to your email.</p>
+      <label>Email</label>
+      <input type="email" id="verify-email" disabled style="opacity:0.6"/>
+      <label>6-Digit OTP</label>
+      <input type="text" id="verify-otp" placeholder="123456"/>
+      <button class="btn-primary" onclick="doVerifyEmail()">Verify Email</button>
+      <div style="text-align:center; margin-top:0.75rem;">
+         <a href="javascript:void(0)" onclick="resendVerifyOTP()" style="color:#3b82f6; font-size:0.8rem; text-decoration:none;">Resend Code</a>
+         <span style="color:#475569; margin: 0 0.5rem;">|</span>
+         <a href="javascript:void(0)" onclick="showTab('login')" style="color:#94a3b8; font-size:0.8rem; text-decoration:none;">Back to Login</a>
+      </div>
+      <div class="auth-error" id="verify-error"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ Profile Setup overlay ════════════════════════════════════════════════ -->
+<div id="setup-modal" style="display:none; position:fixed; top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,0.95);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(5px);overflow-y:auto;padding:2rem 0;">
+  <div class="auth-card" style="box-shadow: 0 0 40px rgba(59,130,246,0.3); max-height:none;">
+    <h1>🏪 Shop Profile Setup</h1>
+    <p>Please complete your shop details to continue.</p>
+    <div style="margin-top:1.5rem">
+      <label>Shop Name*</label>
+      <input type="text" id="setup-shop-name" placeholder="Behera Auto Works"/>
+      
+      <div class="form-row">
+        <div class="form-group"><label>City*</label><input type="text" id="setup-city" placeholder="Balasore"/></div>
+        <div class="form-group"><label>State*</label><input type="text" id="setup-state" placeholder="Odisha"/></div>
+        <div class="form-group"><label>Pincode*</label><input type="text" id="setup-pincode" placeholder="752061"/></div>
+      </div>
+      
+      <label>Address*</label>
+      <input type="text" id="setup-address" placeholder="Remuna Golei"/>
+      <label>Phone*</label>
+      <input type="text" id="setup-phone" placeholder="+91 82*** ***46" maxlength="10" pattern="\d{10}"/>
+      
+      <!-- Auto-detect location for setup -->
+      <div class="form-row">
+        <div class="form-group"><label>Latitude</label><input type="text" id="setup-lat" placeholder="waiting..." readonly style="background:#0f172a"/></div>
+        <div class="form-group"><label>Longitude</label><input type="text" id="setup-lng" placeholder="waiting..." readonly style="background:#0f172a"/></div>
+      </div>
+      <p style="font-size:0.75rem;color:#94a3b8;margin-bottom:1rem">We will automatically detect your location.</p>
+
+      <button class="btn-primary" id="btn-setup" onclick="submitMechanicSetup()" style="margin-top:0.5rem">Save Shop Profile</button>
+      <div class="auth-error" id="setup-error"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ Main App ════════════════════════════════════════════════════════════ -->
+<div id="app">
+  <header>
+    <span class="brand">🔧 RoadRescue</span>
+    <div class="header-right">
+      <span class="ws-dot" id="ws-dot"></span>
+      <span id="header-name">Mechanic</span>
+      <button id="avail-btn" class="avail-toggle" onclick="toggleAvailability()">
+        <span class="avail-dot"></span><span id="avail-label">Go Online</span>
+      </button>
+      <button onclick="doLogout()" style="background:none;border:1px solid #475569;color:#94a3b8;padding:.25rem .6rem;border-radius:6px;cursor:pointer;font-size:.72rem;">Logout</button>
+    </div>
+  </header>
+
+  <div class="main-body">
+    <div id="side-panel">
+
+      <!-- Current Job -->
+      <div class="panel-section" id="current-job-section">
+        <h3>🚗 Current Job</h3>
+        <div class="job-card">
+          <h4 id="job-breakdown"></h4>
+          <p id="job-info"></p>
+          <button class="btn-complete" onclick="completeJob()">✅ Mark Complete</button>
+        </div>
+      </div>
+
+      <!-- Incoming Alerts -->
+      <div class="panel-section">
+        <h3>🆘 Incoming SOS Alerts</h3>
+        <div id="sos-alerts">
+          <p class="no-alerts">Go online to receive SOS alerts</p>
+        </div>
+      </div>
+
+      <!-- Profile Setup -->
+      <div class="panel-section" id="profile-section">
+        <h3>🏪 Shop Profile</h3>
+        <div id="profile-status" style="font-size:.8rem;color:#94a3b8;margin-bottom:.6rem;"></div>
+        <div class="form-group">
+          <label>Shop Name*</label>
+          <input type="text" id="shop-name" placeholder="Behera Auto Works"/>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>City*</label>
+            <input type="text" id="shop-city" placeholder="Balasore"/>
+          </div>
+          <div class="form-group">
+            <label>State*</label>
+            <input type="text" id="shop-state" placeholder="Odisha"/>
+          </div>
+          <div class="form-group">
+            <label>Pincode*</label>
+            <input type="text" id="shop-pincode" placeholder="752061"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Address*</label>
+          <input type="text" id="shop-address" placeholder="Remuna Golei"/>
+        </div>
+        <div class="form-group">
+          <label>Phone*</label>
+          <input type="text" id="shop-phone" placeholder="+91 82*** ***46" maxlength="10" pattern="\d{10}"/>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Latitude</label>
+            <input type="text" id="shop-lat" placeholder="auto-detect"/>
+          </div>
+          <div class="form-group">
+            <label>Longitude</label>
+            <input type="text" id="shop-lng" placeholder="auto-detect"/>
+          </div>
+        </div>
+        <div style="margin-bottom:.5rem">
+          <button onclick="detectShopLocation()" style="background:#1e293b;border:1px solid #334155;color:#94a3b8;padding:.35rem .7rem;border-radius:6px;cursor:pointer;font-size:.78rem;">📍 Detect My Location</button>
+        </div>
+        <div class="form-group">
+          <label>Vehicle Types Supported</label>
+          <div class="caps-row">
+            <span class="cap-badge active" data-cap="cars" onclick="toggleCap(this)">🚗 Cars</span>
+            <span class="cap-badge" data-cap="bikes" onclick="toggleCap(this)">🏍 Bikes</span>
+            <span class="cap-badge" data-cap="trucks" onclick="toggleCap(this)">🚚 Trucks</span>
+            <span class="cap-badge" data-cap="buses" onclick="toggleCap(this)">🚌 Buses</span>
+            <span class="cap-badge" data-cap="autos" onclick="toggleCap(this)">🛺 Autos</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <div class="checkbox-row">
+            <input type="checkbox" id="mobile-mech"/>
+            <label>Mobile Mechanic (I travel to breakdowns)</label>
+          </div>
+        </div>
+        <div class="form-group">
+          <div class="checkbox-row">
+            <input type="checkbox" id="highway-support"/>
+            <label>Highway Support</label>
+          </div>
+        </div>
+        <div class="form-group">
+          <div class="checkbox-row">
+            <input type="checkbox" id="avail-24x7"/>
+            <label>Available 24×7</label>
+          </div>
+        </div>
+        <button class="btn-save-profile" onclick="saveProfile()">💾 Save Profile</button>
+        <div style="font-size:.75rem;color:#94a3b8;margin-top:.5rem" id="profile-msg"></div>
+      </div>
+
+      <!-- Activity -->
+      <div class="panel-section">
+        <h3>📋 Activity</h3>
+        <div id="activity-log"></div>
+      </div>
+    </div>
+
+    <div id="map"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.js"></script>
+<script>
+// ─── Helpers ──────────────────────────────────────────────────────────────
+function formatApiError(data) {
+  if (!data || typeof data !== 'object') return 'An error occurred.';
+  if (data.detail) return data.detail;
+  if (data.non_field_errors) return data.non_field_errors.join(' ');
+  const messages = [];
+  for (const [field, errors] of Object.entries(data)) {
+    const msgs = Array.isArray(errors) ? errors.join(' ') : String(errors);
+    messages.push(field === '__all__' ? msgs : `${field}: ${msgs}`);
+  }
+  return messages.length ? messages.join(' | ') : 'An error occurred.';
+}
+
+// ─── State ────────────────────────────────────────────────────────────────
+const API = '/api';
+let accessToken = localStorage.getItem('rr_access') || '';
+let refreshToken = localStorage.getItem('rr_refresh') || '';
+let currentUser = JSON.parse(localStorage.getItem('rr_user') || 'null');
+let mechanicProfile = JSON.parse(localStorage.getItem('rr_profile') || 'null');
+let isOnline = false;
+let wsConn = null;
+let map, myMarker, driverMarker;
+let myLat = null, myLng = null;
+let currentJobSOS = null;
+let locationInterval = null;
+let routingControl = null;
+
+// ─── Init ─────────────────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  if (accessToken && currentUser) bootApp();
+  else initMap();
+});
+
+function bootApp() {
+  if (currentUser.role !== 'MECHANIC') {
+    // If wrong role, don't boot the app, show a helper on the login screen instead
+    const err = document.getElementById('login-error');
+    if (err) {
+      err.innerHTML = `Logged in as <b>${currentUser.full_name}</b> (Driver). <br> 
+                       <a href="javascript:void(0)" onclick="doLogout()" style="color:#3b82f6;text-decoration:underline">Logout</a> to use Mechanic account.`;
+    }
+    return;
+  }
+  document.getElementById('auth-overlay').style.display = 'none';
+  document.getElementById('setup-modal').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  document.getElementById('header-name').textContent = currentUser.full_name || 'Mechanic';
+  initMap();
+  detectShopLocation();
+  connectWebSocket();
+  loadProfile();
+}
+
+// ─── Auth ─────────────────────────────────────────────────────────────────
+function showTab(tab) {
+  document.getElementById('tab-login').style.display = tab === 'login' ? 'block' : 'none';
+  document.getElementById('tab-register').style.display = tab === 'register' ? 'block' : 'none';
+  if(document.getElementById('tab-forgot-pw')) document.getElementById('tab-forgot-pw').style.display = tab === 'forgot-pw' ? 'block' : 'none';
+  if(document.getElementById('tab-reset-pw')) document.getElementById('tab-reset-pw').style.display = tab === 'reset-pw' ? 'block' : 'none';
+  if(document.getElementById('tab-verify')) document.getElementById('tab-verify').style.display = tab === 'verify' ? 'block' : 'none';
+  document.querySelectorAll('.tab-btn').forEach((b, i) =>
+    b.classList.toggle('active', (i === 0 && tab === 'login') || (i === 1 && tab === 'register')));
+}
+
+async function doLogin() {
+  const email = document.getElementById('login-email').value;
+  const password = document.getElementById('login-password').value;
+  const err = document.getElementById('login-error');
+  err.textContent = '';
+  try {
+    const r = await fetch(`${API}/auth/login/`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({email, password})
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (!data.user.email_verified) { 
+      document.getElementById('verify-email').value = data.user.email; 
+      showTab('verify'); 
+      return; 
+    }
+    if (data.user.role !== 'MECHANIC') { 
+      err.textContent = 'Use the Driver Dashboard for driver accounts.';
+      // Wait a bit then redirect
+      setTimeout(() => window.location.href = '/sos-dashboard/', 1500);
+      return; 
+    }
+    storeAuth(data); bootApp();
+  } catch(e) { err.textContent = 'Network error.'; }
+}
+
+async function doRegister() {
+  const err = document.getElementById('reg-error');
+  err.textContent = '';
+  const payload = {
+    email: document.getElementById('reg-email').value,
+    full_name: document.getElementById('reg-name').value,
+    phone: document.getElementById('reg-phone').value,
+    password: document.getElementById('reg-password').value,
+    role: 'MECHANIC',
+  };
+  try {
+    const r = await fetch(`${API}/auth/register/`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (!data.user.email_verified) { 
+      document.getElementById('verify-email').value = data.user.email; 
+      showTab('verify'); 
+      return; 
+    }
+    storeAuth(data); bootApp();
+  } catch(e) { err.textContent = 'Network error.'; }
+}
+
+async function doForgotPassword() {
+  const email = document.getElementById('forgot-email').value;
+  const err = document.getElementById('forgot-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!email) { err.textContent = 'Please enter your email.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/forgot-password/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = formatApiError(data); 
+      btn.disabled = false;
+      return; 
+    }
+    document.getElementById('reset-email').value = email;
+    showTab('reset-pw');
+    showToast('Reset code sent to your email.');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+async function doResetPassword() {
+  const email = document.getElementById('reset-email').value;
+  const otp = document.getElementById('reset-otp').value;
+  const new_password = document.getElementById('reset-new-password').value;
+  const err = document.getElementById('reset-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!otp || !new_password) { err.textContent = 'Please fill all fields.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/reset-password/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, otp, new_password})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = formatApiError(data); 
+      btn.disabled = false;
+      return; 
+    }
+    showToast('Password reset! Please login.');
+    showTab('login');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+async function doVerifyEmail() {
+  const email = document.getElementById('verify-email').value;
+  const otp = document.getElementById('verify-otp').value;
+  const err = document.getElementById('verify-error');
+  const btn = event.target;
+  err.textContent = '';
+  
+  if (!otp) { err.textContent = 'Please enter the OTP.'; return; }
+
+  try {
+    btn.disabled = true;
+    const r = await fetch(`${API}/auth/verify-email/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, otp})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = data.detail || 'Invalid OTP'; 
+      btn.disabled = false;
+      return; 
+    }
+    showToast('Email verified! Please login.');
+    showTab('login');
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+    btn.disabled = false;
+  }
+}
+
+let resendTimer = null;
+async function resendVerifyOTP() {
+  if (resendTimer) return;
+  
+  const email = document.getElementById('verify-email').value;
+  const err = document.getElementById('verify-error');
+  const link = event.target;
+  const originalText = link.textContent;
+  err.textContent = '';
+  
+  try {
+    const r = await fetch(`${API}/auth/request-email-otp/`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email})
+    });
+    const data = await r.json();
+    if (!r.ok) { 
+      err.textContent = data.detail || 'Error resending'; 
+      return; 
+    }
+    showToast('A new code has been sent to your email.');
+    
+    // Start 60s cooldown
+    let timeLeft = 60;
+    link.style.pointerEvents = 'none';
+    link.style.opacity = '0.5';
+    
+    resendTimer = setInterval(() => {
+      timeLeft--;
+      link.textContent = `Resend in ${timeLeft}s`;
+      if (timeLeft <= 0) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+        link.textContent = originalText;
+        link.style.pointerEvents = 'auto';
+        link.style.opacity = '1';
+      }
+    }, 1000);
+    
+  } catch(e) { 
+    err.textContent = 'Network error.'; 
+  }
+}
+
+async function doLogout() {
+  try { await authFetch(`${API}/auth/logout/`, {method:'POST', body: JSON.stringify({refresh: refreshToken})}); } catch(_) {}
+  localStorage.clear(); location.reload();
+}
+
+// ─── Google OAuth ─────────────────────────────────────────────────────────
+const GOOGLE_CLIENT_ID = '577488452074-5v38j4n29u93vfk2im5kuqhhoq4h5mf9.apps.googleusercontent.com';
+
+function initGoogleSignIn() {
+  const tryRender = () => {
+    if (typeof google === 'undefined') { setTimeout(tryRender, 300); return; }
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleGoogleCredential,
+    });
+    google.accounts.id.renderButton(
+      document.getElementById('google-btn-mechanic'),
+      { theme: 'filled_black', size: 'large', width: 340, text: 'continue_with' }
+    );
+  };
+  tryRender();
+}
+
+async function handleGoogleCredential(response) {
+  const err = document.getElementById('login-error');
+  err.textContent = '';
+  try {
+    const r = await fetch(`${API}/auth/google/`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ credential: response.credential })
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); return; }
+    if (data.user.role === 'DRIVER') {
+      err.textContent = 'This Google account is a Driver. Redirecting…';
+      storeAuth(data);
+      setTimeout(() => window.location.href = '/sos-dashboard/', 1500);
+      return;
+    }
+    storeAuth(data);
+    bootApp();
+  } catch(e) { err.textContent = 'Network error during Google sign-in.'; }
+}
+
+function storeAuth(data) {
+  accessToken = data.access; refreshToken = data.refresh; currentUser = data.user;
+  localStorage.setItem('rr_access', accessToken);
+  localStorage.setItem('rr_refresh', refreshToken);
+  localStorage.setItem('rr_user', JSON.stringify(currentUser));
+}
+
+// ─── Authenticated fetch ──────────────────────────────────────────────────
+async function authFetch(url, opts = {}) {
+  opts.headers = { ...(opts.headers||{}), 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' };
+  let r = await fetch(url, opts);
+  if (r.status === 401) {
+    const ref = await fetch(`${API}/auth/token/refresh/`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({refresh: refreshToken})
+    });
+    if (ref.ok) {
+      const d = await ref.json(); accessToken = d.access;
+      localStorage.setItem('rr_access', accessToken);
+      opts.headers['Authorization'] = `Bearer ${accessToken}`;
+      r = await fetch(url, opts);
+    } else { doLogout(); }
+  }
+  return r;
+}
+
+// ─── Map ──────────────────────────────────────────────────────────────────
+function initMap() {
+  if (map) return;
+  map = L.map('map').setView([20.5937, 78.9629], 5);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>', maxZoom: 19
+  }).addTo(map);
+}
+
+function detectShopLocation() {
+  const btn = document.querySelector('button[onclick="detectShopLocation()"]');
+  const originalText = btn ? btn.textContent : '📍 Detect My Location';
+  if (btn) { btn.textContent = '⏳ Detecting...'; btn.disabled = true; }
+
+  if (!navigator.geolocation) {
+    showToast('❌ Geolocation not supported by your browser.');
+    if (btn) { btn.textContent = originalText; btn.disabled = false; }
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(pos => {
+    myLat = pos.coords.latitude; myLng = pos.coords.longitude;
+    document.getElementById('shop-lat').value = myLat.toFixed(6);
+    document.getElementById('shop-lng').value = myLng.toFixed(6);
+    if (map) map.setView([myLat, myLng], 14);
+    if (!myMarker) myMarker = L.marker([myLat, myLng], {
+      icon: L.divIcon({className:'', html:'<div style="font-size:22px">🔧</div>'})
+    }).addTo(map).bindPopup('Your shop');
+    else myMarker.setLatLng([myLat, myLng]);
+    
+    showToast('✅ Location detected!');
+    if (btn) { btn.textContent = originalText; btn.disabled = false; }
+  }, err => {
+    console.error('Geolocation error:', err);
+    showToast('❌ Could not detect location. Please check GPS permissions.');
+    if (btn) { btn.textContent = originalText; btn.disabled = false; }
+  }, { enableHighAccuracy: true, timeout: 10000 });
+}
+
+// ─── Routing ──────────────────────────────────────────────────────────────
+function updateRouting(destLat, destLng) {
+  if (!map || !myLat || !myLng) return;
+  
+  if (routingControl) {
+    map.removeControl(routingControl);
+    routingControl = null;
+  }
+
+  routingControl = L.Routing.control({
+    waypoints: [
+      L.latLng(myLat, myLng),
+      L.latLng(destLat, destLng)
+    ],
+    routeWhileDragging: false,
+    addWaypoints: false,
+    draggableWaypoints: false,
+    fitSelectedRoutes: true,
+    showAlternatives: false,
+    lineOptions: {
+      styles: [{ color: '#3b82f6', weight: 6, opacity: 0.8 }]
+    },
+    createMarker: function() { return null; } // We use our own markers
+  }).addTo(map);
+}
+
+// ─── Profile ──────────────────────────────────────────────────────────────
+async function loadProfile() {
+  try {
+    const r = await authFetch(`${API}/mechanics/`);
+    if (!r.ok) return;
+    const data = await r.json();
+    const mine = data.results ? data.results.find(m => m.user.id === currentUser.id)
+                              : data.find && data.find(m => m.user.id === currentUser.id);
+    if (mine) { 
+      mechanicProfile = mine; 
+      localStorage.setItem('rr_profile', JSON.stringify(mine)); 
+      populateProfile(mine); 
+      isOnline = mine.is_currently_available;
+      updateAvailUI();
+      if (isOnline) startLocationTracking();
+    } else {
+      // Force setup
+      document.getElementById('setup-modal').style.display = 'flex';
+      if(currentUser.phone) document.getElementById('setup-phone').value = currentUser.phone;
+      detectSetupLocation();
+    }
+  } catch(_) {}
+}
+
+function detectSetupLocation() {
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(pos => {
+      document.getElementById('setup-lat').value = pos.coords.latitude;
+      document.getElementById('setup-lng').value = pos.coords.longitude;
+    });
+  }
+}
+
+async function submitMechanicSetup() {
+  const shop_name = document.getElementById('setup-shop-name').value.trim();
+  const city = document.getElementById('setup-city').value.trim();
+  const state = document.getElementById('setup-state').value.trim();
+  const pincode = document.getElementById('setup-pincode').value.trim();
+  const address = document.getElementById('setup-address').value.trim();
+  const phone = document.getElementById('setup-phone').value.trim();
+  const latitude = document.getElementById('setup-lat').value;
+  const longitude = document.getElementById('setup-lng').value;
+  
+  const err = document.getElementById('setup-error');
+  const btn = document.getElementById('btn-setup');
+  
+  if (!shop_name || !city || !state || !pincode || !address || !phone) {
+    err.textContent = 'Please fill all required fields.';
+    return;
+  }
+  
+  err.textContent = '';
+  btn.textContent = 'Saving...';
+  
+  const payload = { shop_name, city, state, pincode, address, phone };
+  if (latitude && longitude && latitude !== 'waiting...') {
+    payload.latitude = parseFloat(latitude);
+    payload.longitude = parseFloat(longitude);
+  }
+
+  try {
+    const r = await authFetch(`${API}/mechanics/`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    const data = await r.json();
+    if (!r.ok) { err.textContent = formatApiError(data); btn.textContent = 'Save Shop Profile'; return; }
+    
+    // Save locally
+    mechanicProfile = data;
+    localStorage.setItem('rr_profile', JSON.stringify(data));
+    populateProfile(data);
+    
+    // Resume
+    document.getElementById('setup-modal').style.display = 'none';
+    setTimeout(() => window.location.reload(), 1500);
+  } catch(e) { err.textContent = 'Network error.'; btn.textContent = 'Save Shop Profile'; }
+}
+
+function populateProfile(p) {
+  document.getElementById('shop-name').value    = p.shop_name || '';
+  document.getElementById('shop-city').value    = p.city || '';
+  document.getElementById('shop-state').value   = p.state || '';
+  document.getElementById('shop-pincode').value = p.pincode || '';
+  document.getElementById('shop-address').value = p.address || '';
+  document.getElementById('shop-phone').value   = p.phone || '';
+  document.getElementById('shop-lat').value     = p.latitude || '';
+  document.getElementById('shop-lng').value     = p.longitude || '';
+  document.getElementById('mobile-mech').checked    = p.is_mobile_mechanic;
+  document.getElementById('highway-support').checked = p.is_highway_support;
+  document.getElementById('avail-24x7').checked     = p.is_available_24x7;
+  // caps
+  const caps = { cars: p.supports_cars, bikes: p.supports_bikes, trucks: p.supports_trucks, buses: p.supports_buses, autos: p.supports_autos };
+  document.querySelectorAll('.cap-badge').forEach(b => {
+    b.classList.toggle('active', !!caps[b.dataset.cap]);
+  });
+  const statusEl = document.getElementById('profile-status');
+  const colors = { APPROVED: '#4ade80', PENDING: '#fbbf24', REJECTED: '#f87171' };
+  statusEl.textContent = `Status: ${p.approval_status}`;
+  statusEl.style.color = colors[p.approval_status] || '#94a3b8';
+}
+
+function toggleCap(el) { el.classList.toggle('active'); }
+
+async function saveProfile() {
+  const msg = document.getElementById('profile-msg');
+  msg.textContent = 'Saving…';
+  msg.style.color = '#94a3b8';
+  
+  const caps = {};
+  document.querySelectorAll('.cap-badge').forEach(b => { caps[b.dataset.cap] = b.classList.contains('active'); });
+  
+  const latVal = document.getElementById('shop-lat').value.trim();
+  const lngVal = document.getElementById('shop-lng').value.trim();
+  
+  const payload = {
+    shop_name: document.getElementById('shop-name').value,
+    city: document.getElementById('shop-city').value,
+    state: document.getElementById('shop-state').value,
+    pincode: document.getElementById('shop-pincode').value,
+    address: document.getElementById('shop-address').value,
+    phone: document.getElementById('shop-phone').value,
+    latitude: latVal || null,
+    longitude: lngVal || null,
+    supports_cars: caps.cars, supports_bikes: caps.bikes,
+    supports_trucks: caps.trucks, supports_buses: caps.buses, supports_autos: caps.autos,
+    is_mobile_mechanic: document.getElementById('mobile-mech').checked,
+    is_highway_support: document.getElementById('highway-support').checked,
+    is_available_24x7: document.getElementById('avail-24x7').checked,
+  };
+
+  try {
+    let r, method, url;
+    if (mechanicProfile && mechanicProfile.id) {
+      url = `${API}/mechanics/${mechanicProfile.id}/`; method = 'PATCH';
+    } else {
+      url = `${API}/mechanics/`; method = 'POST';
+    }
+    
+    r = await authFetch(url, {method, body: JSON.stringify(payload)});
+    const data = await r.json();
+    
+    if (!r.ok) { 
+      msg.textContent = 'Error: ' + formatApiError(data); 
+      msg.style.color = '#f87171';
+      return; 
+    }
+    
+    mechanicProfile = data;
+    localStorage.setItem('rr_profile', JSON.stringify(data));
+    populateProfile(data);
+    updateAvailUI();
+    
+    msg.textContent = '✅ Saved! Pending admin approval.';
+    msg.style.color = '#4ade80';
+    addLog('Profile saved.', 'success');
+    setTimeout(() => window.location.reload(), 1500);
+  } catch(e) { 
+    console.error('Save error:', e);
+    msg.textContent = 'Error: Could not save profile. Check connection or try again.'; 
+    msg.style.color = '#f87171';
+  }
+}
+
+// ─── Availability ─────────────────────────────────────────────────────────
+async function toggleAvailability() {
+  if (!mechanicProfile) { showToast('Please save your profile first.'); return; }
+
+  // If going ONLINE, capture live GPS FIRST before toggling so the
+  // very first SOS match uses real position, not the static shop address.
+  if (!isOnline) {
+    showToast('📡 Getting your location before going online…');
+    await new Promise(resolve => {
+      if (!navigator.geolocation) { resolve(); return; }
+      navigator.geolocation.getCurrentPosition(async pos => {
+        myLat = pos.coords.latitude;
+        myLng = pos.coords.longitude;
+        if (myMarker) myMarker.setLatLng([myLat, myLng]);
+        else if (map) {
+          myMarker = L.marker([myLat, myLng], {
+            icon: L.divIcon({className:'', html:'<div style="font-size:22px">🔧</div>'})
+          }).addTo(map).bindPopup('Your location');
+          map.setView([myLat, myLng], 14);
+        }
+        // Push live location to server immediately
+        try {
+          await authFetch(`${API}/mechanics/${mechanicProfile.id}/`, {
+            method: 'PATCH',
+            body: JSON.stringify({ live_latitude: myLat, live_longitude: myLng })
+          });
+          mechanicProfile.live_latitude = myLat;
+          mechanicProfile.live_longitude = myLng;
+          lastShopLat = myLat;
+          lastShopLng = myLng;
+          localStorage.setItem('rr_profile', JSON.stringify(mechanicProfile));
+        } catch(e) {}
+        resolve();
+      }, () => resolve(), { enableHighAccuracy: true, timeout: 8000 });
+    });
+  }
+
+  const r = await authFetch(`${API}/mechanics/${mechanicProfile.id}/toggle-availability/`, {method:'PATCH'});
+  if (r.ok) {
+    const data = await r.json();
+    isOnline = data.is_currently_available;
+    updateAvailUI();
+    addLog(isOnline ? 'You are now ONLINE.' : 'You are now OFFLINE.', isOnline ? 'success' : 'warn');
+    showToast(isOnline ? '✅ You are Online' : '⏸ You are Offline');
+    if (isOnline) startLocationTracking();
+    else {
+      stopLocationTracking();
+      // Clear live location from server when going offline
+      try {
+        await authFetch(`${API}/mechanics/${mechanicProfile.id}/`, {
+          method: 'PATCH',
+          body: JSON.stringify({ live_latitude: null, live_longitude: null })
+        });
+        mechanicProfile.live_latitude = null;
+        mechanicProfile.live_longitude = null;
+        lastShopLat = null; lastShopLng = null;
+        localStorage.setItem('rr_profile', JSON.stringify(mechanicProfile));
+      } catch(e) {}
+    }
+  }
+}
+
+function updateAvailUI() {
+  const btn = document.getElementById('avail-btn');
+  const lbl = document.getElementById('avail-label');
+  const alertContainer = document.getElementById('sos-alerts');
+  
+  btn.classList.toggle('online', isOnline);
+  lbl.textContent = isOnline ? 'Online' : 'Go Online';
+  
+  if (!isOnline) {
+    alertContainer.innerHTML = '<p class="no-alerts">Go online to receive SOS alerts</p>';
+  } else if (mechanicProfile && mechanicProfile.approval_status !== 'APPROVED') {
+    alertContainer.innerHTML = `
+      <div style="background:#451a03; border:1px solid #f59e0b; padding:1rem; border-radius:8px; text-align:center;">
+        <p style="color:#fcd34d; font-size:.85rem; font-weight:600; margin-bottom:.5rem;">⚠️ Shop Not Approved</p>
+        <p style="color:#94a3b8; font-size:.78rem;">Your shop profile is pending admin approval. You will not receive SOS alerts until approved.</p>
+      </div>`;
+  } else if (!alertContainer.querySelector('.sos-card')) {
+    alertContainer.innerHTML = '<p class="no-alerts">Waiting for SOS alerts…</p>';
+  }
+}
+
+// ─── Location tracking ─────────────────────────────────────────────────────
+let lastShopLat = null;
+let lastShopLng = null;
+
+// Haversine distance in km between two GPS coords
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371, toR = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toR, dLng = (lng2 - lng1) * toR;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*toR)*Math.cos(lat2*toR)*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function startLocationTracking() {
+  if (locationInterval) return;
+  locationInterval = setInterval(() => {
+    navigator.geolocation.getCurrentPosition(async pos => {
+      myLat = pos.coords.latitude; myLng = pos.coords.longitude;
+      if (myMarker) myMarker.setLatLng([myLat, myLng]);
+
+      // 1. Active SOS: send real-time position to driver every tick (needed for navigation)
+      if (currentJobSOS && wsConn && wsConn.readyState === WebSocket.OPEN) {
+        wsConn.send(JSON.stringify({
+          type: 'LOCATION_UPDATE', sos_id: currentJobSOS.id,
+          latitude: myLat, longitude: myLng
+        }));
+        if (routingControl && currentJobSOS.latitude) {
+          routingControl.setWaypoints([
+            L.latLng(myLat, myLng),
+            L.latLng(currentJobSOS.latitude, currentJobSOS.longitude)
+          ]);
+        }
+      }
+
+      // 2. Live location for SOS matching — only update server if moved > 100m
+      if (mechanicProfile && isOnline) {
+        const movedKm = (lastShopLat !== null)
+          ? haversineKm(lastShopLat, lastShopLng, myLat, myLng)
+          : Infinity; // first update after going online → always save
+
+        if (movedKm > 0.1) { // > 100 metres
+          lastShopLat = myLat;
+          lastShopLng = myLng;
+          try {
+            const r = await authFetch(`${API}/mechanics/${mechanicProfile.id}/`, {
+              method: 'PATCH',
+              body: JSON.stringify({ live_latitude: myLat, live_longitude: myLng })
+            });
+            if (r.ok) {
+              mechanicProfile.live_latitude = myLat;
+              mechanicProfile.live_longitude = myLng;
+              localStorage.setItem('rr_profile', JSON.stringify(mechanicProfile));
+            }
+          } catch(e) {}
+        }
+      }
+    });
+  }, 5000);
+}
+
+function stopLocationTracking() {
+  if (locationInterval) { clearInterval(locationInterval); locationInterval = null; }
+}
+
+// ─── Accept / Reject SOS ──────────────────────────────────────────────────
+async function acceptSOS(sosId) {
+  const r = await authFetch(`${API}/sos/${sosId}/accept/`, {method:'POST'});
+  if (r.ok) {
+    const data = await r.json();
+    currentJobSOS = data;
+    addLog(`Accepted SOS #${sosId}.`, 'success');
+    showToast('✅ Job accepted! Head to the driver.');
+    showCurrentJob(data);
+    removeSosCard(sosId);
+    if (data.user) {
+      const lat = parseFloat(data.latitude), lng = parseFloat(data.longitude);
+      if (driverMarker) driverMarker.setLatLng([lat, lng]);
+      else driverMarker = L.marker([lat, lng], {
+        icon: L.divIcon({className:'', html:'<div style="font-size:22px">📍</div>'})
+      }).addTo(map).bindPopup('Driver location');
+      if (map) map.setView([lat, lng], 14);
+      
+      // Add routing
+      updateRouting(lat, lng);
+    }
+    startLocationTracking();
+  }
+}
+
+async function rejectSOS(sosId) {
+  const r = await authFetch(`${API}/sos/${sosId}/reject/`, {method:'POST'});
+  if (r.ok) {
+    removeSosCard(sosId);
+    addLog(`Rejected SOS #${sosId}.`, 'warn');
+  }
+}
+
+async function completeJob() {
+  if (!currentJobSOS) return;
+  const cost = prompt('Final cost (optional, press Cancel to skip):');
+  const body = {};
+  if (cost && !isNaN(parseFloat(cost))) body.final_cost = parseFloat(cost);
+  const r = await authFetch(`${API}/sos/${currentJobSOS.id}/complete/`, {method:'POST', body: JSON.stringify(body)});
+  if (r.ok) {
+    addLog(`SOS #${currentJobSOS.id} completed.`, 'success');
+    showToast('🎉 Job completed!');
+    currentJobSOS = null;
+    document.getElementById('current-job-section').style.display = 'none';
+    stopLocationTracking();
+    if (driverMarker) { map.removeLayer(driverMarker); driverMarker = null; }
+    if (routingControl) { map.removeControl(routingControl); routingControl = null; }
+  }
+}
+
+function showCurrentJob(sos) {
+  document.getElementById('current-job-section').style.display = 'block';
+  document.getElementById('job-breakdown').textContent = sos.breakdown_type.replace('_', ' ');
+  document.getElementById('job-info').innerHTML =
+    `Vehicle: <span>${sos.vehicle_type}${sos.vehicle_number ? ' · ' + sos.vehicle_number : ''}</span><br>` +
+    `Address: <span>${sos.address_text || `${sos.latitude}, ${sos.longitude}`}</span><br>` +
+    `Driver: <span>${sos.user ? sos.user.full_name : 'N/A'}</span>`;
+}
+
+function removeSosCard(sosId) {
+  const card = document.getElementById(`sos-${sosId}`);
+  if (card) card.remove();
+  const alerts = document.getElementById('sos-alerts');
+  if (!alerts.children.length) alerts.innerHTML = '<p class="no-alerts">Waiting for SOS alerts…</p>';
+}
+
+// ─── WebSocket ────────────────────────────────────────────────────────────
+function connectWebSocket() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  wsConn = new WebSocket(`${proto}://${location.host}/ws/sos/?token=${accessToken}`);
+  wsConn.onopen = () => {
+    document.getElementById('ws-dot').classList.add('connected');
+    addLog('Real-time connected.', 'info');
+  };
+  wsConn.onclose = () => {
+    document.getElementById('ws-dot').classList.remove('connected');
+    setTimeout(connectWebSocket, 4000);
+  };
+  wsConn.onerror = () => addLog('WebSocket error.', 'error');
+  wsConn.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'NEW_SOS') handleNewSOS(msg.data);
+    else if (msg.type === 'SOS_STATUS') {
+      if (msg.data.status === 'CANCELLED') {
+        addLog('Driver cancelled the SOS.', 'warn');
+        showToast('⚠️ Driver cancelled the SOS.');
+        currentJobSOS = null;
+        document.getElementById('current-job-section').style.display = 'none';
+        stopLocationTracking();
+      }
+    }
+  };
+}
+
+function handleNewSOS(data) {
+  addLog(`New SOS #${data.sos_id}: ${data.breakdown_type} (${data.distance_km}km)`, 'warn');
+  showToast(`🆘 New SOS: ${data.breakdown_type.replace('_',' ')} – ${data.distance_km}km away`);
+  const alerts = document.getElementById('sos-alerts');
+  const noMsg = alerts.querySelector('.no-alerts');
+  if (noMsg) noMsg.remove();
+
+  const card = document.createElement('div');
+  card.className = 'sos-card'; card.id = `sos-${data.sos_id}`;
+  card.innerHTML = `
+    <div class="card-header">
+      <span class="breakdown">${data.breakdown_type.replace(/_/g,' ')}</span>
+      <span class="distance">📍 ${data.distance_km} km</span>
+    </div>
+    <div class="meta">
+      Vehicle: <span>${data.vehicle_type}</span><br>
+      Driver: <span>${data.user_name}</span> · <span>${data.user_phone}</span><br>
+      ${data.address_text ? `Address: <span>${data.address_text}</span><br>` : ''}
+      ${data.is_highway ? `<span style="color:#f59e0b">⚠️ Highway: ${data.highway_name||'Yes'}</span>` : ''}
+    </div>
+    <div class="card-actions">
+      <button class="btn-accept" onclick="acceptSOS(${data.sos_id})">✅ Accept</button>
+      <button class="btn-reject" onclick="rejectSOS(${data.sos_id})">✕ Reject</button>
+    </div>`;
+  alerts.prepend(card);
+
+  // Show on map
+  if (data.latitude && data.longitude && map) {
+    const lat = parseFloat(data.latitude), lng = parseFloat(data.longitude);
+    L.marker([lat, lng], {
+      icon: L.divIcon({className:'', html:'<div style="font-size:20px;animation:pulse 1s infinite">🆘</div>'})
+    }).addTo(map).bindPopup(`SOS #${data.sos_id}: ${data.breakdown_type.replace('_',' ')}`).openPopup();
+    map.setView([lat, lng], 14);
+  }
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────
+function addLog(msg, type = 'info') {
+  const log = document.getElementById('activity-log');
+  const entry = document.createElement('div');
+  entry.className = `log-entry ${type}`;
+  entry.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  log.prepend(entry);
+  while (log.children.length > 30) log.removeChild(log.lastChild);
+}
+
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+</script>
+</body>
+</html>
